@@ -29,7 +29,7 @@ export { policyBackend } from "./net-policy.ts";
 export type { NetPolicy, NetPolicyInfo, NetPolicyVerdict, PolicyBackend, PolicyBackendOptions, SniffProtocol } from "./net-policy.ts";
 export { ANSI, ConsoleRouter, IMPORTANT, KSTAMP } from "./console.ts";
 export type { ConsoleRouterOptions, KernelLineInfo } from "./console.ts";
-export { checkJspi, checkSupport } from "./support.ts";
+export { checkJspi, checkSupport, hasJspi } from "./support.ts";
 export type { SupportReport } from "./support.ts";
 export { BootError, download, loadBytes, loadKernelModule } from "./load.ts";
 export type { BootFailStage, BytesSource, DownloadProgress, KernelSource, LoadOptions } from "./load.ts";

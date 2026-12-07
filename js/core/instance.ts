@@ -1189,8 +1189,11 @@ export function createKernelOn(platform: Platform, opts: CreateKernelOptions & {
 export function createKernelOn(platform: Platform, opts?: CreateKernelOptions & { worker?: false }): Promise<KernelInstance>;
 export function createKernelOn(platform: Platform, opts?: CreateKernelOptions & WorkerOption): Promise<KernelHandle>;
 export async function createKernelOn(platform: Platform, opts: CreateKernelOptions & WorkerOption = {}): Promise<KernelHandle> {
-	if (typeof WebAssembly !== "object" || typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function")
-		throw new BootError("support", "This engine has no JSPI (WebAssembly.Suspending / WebAssembly.promising), which the kernel needs");
+	const jspi = typeof WebAssembly !== "undefined" && typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
+	if (typeof WebAssembly !== "object")
+		throw new BootError("support", "WebAssembly is unavailable");
+	if (!jspi)
+		(opts.log ?? ((m: string) => console.error(m)))("[unkernel] no JSPI; attempting asyncify/no-JSPI mode");
 	const restoring = opts.restore;
 	if (restoring) {
 		// A snapshot of an SMP machine boots the SMP kernel with its CPUs, unless told otherwise.

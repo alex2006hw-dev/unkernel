@@ -63,3 +63,10 @@ export async function checkSupport(): Promise<SupportReport> {
 	try { memory64 = wasm && WebAssembly.validate(MEMORY64_TEST); } catch {}
 	return { ok: !problems.length, wasm, bigint, jspi, memory64, problems };
 }
+
+/** True when the JSPI imports can be wrapped (needed for the normal kernel build). */
+export function hasJspi(): boolean {
+	return typeof WebAssembly !== "undefined"
+		&& typeof (WebAssembly as any).Suspending === "function"
+		&& typeof (WebAssembly as any).promising === "function";
+}
