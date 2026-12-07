@@ -348,6 +348,23 @@ export class WasiHost {
 	imports(): Record<string, unknown> {
 		const w = this;
 		const k = this.k;
+		const jspi = typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
+		const A: any = (k as any)._asyncifyState ?? ((k as any)._asyncifyState = { ex: undefined, unwinding: false, rewinding: false, data: 64, pendingPromise: null, pendingResult: undefined, jspi });
+		A.jspi = jspi;
+		const susp = (fn: any) => {
+			if (jspi) return new (WebAssembly as any).Suspending(fn);
+			return (...args: any[]) => {
+				if (A.rewinding) { A.ex?.asyncify_stop_rewind?.(); A.rewinding = false; return A.pendingResult; }
+				const r = fn(...args);
+				if (r && typeof r.then === "function") {
+					A.unwinding = true;
+					A.pendingPromise = r.then((v: any) => { A.pendingResult = v; }, (e: any) => { A.pendingResult = undefined; throw e; });
+					A.ex?.asyncify_start_unwind?.(A.data);
+					return 0;
+				}
+				return r;
+			};
+		};
 		return {
 			args_sizes_get(argc: number, size: number): number {
 				const dv = w.dv();
@@ -482,10 +499,10 @@ export class WasiHost {
 				return ERRNO.SUCCESS;
 			},
 
-			// (JSPI) Suspends only when nothing is ready yet. Any host event
+			// (JSPI/asyncify) Suspends only when nothing is ready yet.
 			// (console input, a network frame, a block completion: Kernel.wake)
 			// ends the wait early, possibly with no event at all.
-			poll_oneoff: new WebAssembly.Suspending((inp: number, out: number, nsubs: number, nevents: number) => {
+			poll_oneoff: susp((inp: number, out: number, nsubs: number, nevents: number) => {
 				if (k.result) return stackDropped();
 				if (!nsubs) return ERRNO.INVAL;
 				const subs = w.subscriptions(inp, nsubs);
@@ -523,14 +540,14 @@ export class WasiHost {
 					k.watchIrqWord(done, wait === Infinity ? 60000 : Math.max(0, wait));
 				});
 			}),
-			// (JSPI) Let the event loop run while user code is busy.
-			sched_yield: new WebAssembly.Suspending(() => {
+			// (JSPI/asyncify) Let the event loop run while user code is busy.
+			sched_yield: susp(() => {
 				if (k.result) return stackDropped();
 				k.stats.yields++;
 				return yieldToEventLoop().then(() => (k.result ? stackDropped() : ERRNO.SUCCESS));
 			}),
-			// (JSPI) Ends the kernel: its stack unwinds, nothing may run after it.
-			proc_exit: new WebAssembly.Suspending((code: number) => {
+			// (JSPI/asyncify) Ends the kernel: its stack unwinds, nothing may run after it.
+			proc_exit: susp((code: number) => {
 				w.exit(code);
 				return stackDropped();
 			}),

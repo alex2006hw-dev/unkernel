@@ -1061,7 +1061,8 @@ class Program {
 			const r = (imp.module === "wasi_unstable" ? remote0 : remote)[imp.name];
 			const l = local[imp.name];
 			if (r) {
-				ns[imp.name] = this.#ch ? r : new WebAssembly.Suspending(r as (...a: any[]) => Promise<number>);
+				const hasJspi = typeof (WebAssembly as any).Suspending === "function";
+				ns[imp.name] = this.#ch ? r : (hasJspi ? new (WebAssembly as any).Suspending(r as (...a: any[]) => Promise<number>) : (r as any));
 			} else if (l) {
 				ns[imp.name] = l;
 			} else {
