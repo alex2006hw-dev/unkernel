@@ -1220,7 +1220,14 @@ export class Kernel {
 		let pendingPromise: Promise<any> | null = null;
 		let pendingResult: any = undefined;
 		const initAsyncifyData = () => {
-			try { const u32 = new Uint32Array(this.memory.buffer); u32[16] = 128; u32[17] = 4096; } catch {}
+			try {
+				const u32 = new Uint32Array(this.memory.buffer);
+				// asyncify data struct at byte 64: {stackStart, stackEnd}
+				// Use a 1MB stack region at 1MB offset (best-effort; avoids lowest pages).
+				const base = 1024 * 256; // byte offset 262144 (word index 65536)
+				u32[16] = base;           // stack start
+				u32[17] = base + 1024 * 1024; // stack end (1MB)
+			} catch {}
 		};
 		const asyncifyImport = (fn: (...args: any[]) => any) => (...args: any[]) => {
 			if (ASYNCIFY_REWINDING) { _ex?.asyncify_stop_rewind?.(); ASYNCIFY_REWINDING = false; return pendingResult; }
