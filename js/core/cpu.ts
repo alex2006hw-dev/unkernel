@@ -218,10 +218,13 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 		if (!init.go || Atomics.compareExchange(init.go, 0, 0, 2) !== 0) stopCpu0();
 	};
 	// JSPI is per thread in principle (a browser's worker may lack what its page has).
-	if (typeof WebAssembly.Suspending !== "function" || typeof WebAssembly.promising !== "function") {
-		fatal("this thread has no JSPI (WebAssembly.Suspending / WebAssembly.promising)");
-		return;
+	const jspi = typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
+	if (!jspi) {
+		// No-JSPI/asyncify mode: best-effort (single-CPU iOS 18 path avoids workers).
+		log("[cpu] no JSPI; asyncify mode (best-effort)");
 	}
+	const susp = (fn: any) => jspi ? new (WebAssembly as any).Suspending(fn) : fn;
+	const prom = (fn: any) => jspi ? (WebAssembly as any).promising(fn) : fn;
 	// The start function initialises the data only while this reads 0
 	// (CPU 0's instance did, and the kernel keeps the word reserved).
 	if (!init.initFlag || Atomics.load(i32, init.initFlag >> 2) !== 2) {
@@ -292,11 +295,11 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 		// are tasks, and without them the JIT host saw nothing collected,
 		// prompted collections with ever larger allocations (one stalled
 		// this CPU for 0.58 s) and would have refused to compile.
-		sched_yield: new WebAssembly.Suspending(() => {
+		sched_yield: susp(() => {
 			if (exited) return never();
 			return yieldToEventLoop().then(() => (exited ? never() : ERRNO.SUCCESS));
 		}),
-		proc_exit: new WebAssembly.Suspending((code: number) => {
+		proc_exit: susp((code: number) => {
 			if (!exited) {
 				exited = true;
 				port.post({ t: "exit", code });
@@ -328,7 +331,7 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 			u8()[Number(buf) + n] = 0;
 		},
 		// (JSPI) Park prev, run next, as on CPU 0 (kernel.ts), with this thread's stacks.
-		wasm_switch_to: new WebAssembly.Suspending((prev: bigint, next: bigint, isNew: unknown, prevDead: unknown) => {
+		wasm_switch_to: susp((prev: bigint, next: bigint, isNew: unknown, prevDead: unknown) => {
 			if (exited) return never();
 			const parked = prevDead ? stackDropped() : new Promise<bigint>((r) => resumers.set(prev, r));
 			if (isNew) {
@@ -373,8 +376,8 @@ export async function runCpu(init: CpuInit, port: CpuPort): Promise<void> {
 		return;
 	}
 	jit.attach(ex);
-	retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as typeof retFromFork;
-	const entry = WebAssembly.promising(ex[entryName] as (idle: bigint) => unknown);
+	retFromFork = prom(ex.ret_from_fork as (...args: unknown[]) => unknown) as typeof retFromFork;
+	const entry = prom(ex[entryName] as (idle: bigint) => unknown);
 	let idle = init.idle;
 	if (init.go) {
 		const go = init.go;
