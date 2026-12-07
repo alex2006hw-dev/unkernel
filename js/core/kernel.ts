@@ -1212,6 +1212,40 @@ export class Kernel {
 
 	imports(): WebAssembly.Imports {
 		const k = this;
+		const jspi = typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
+		let _ex: any = undefined;
+		let ASYNCIFY_UNWINDING = false;
+		let ASYNCIFY_REWINDING = false;
+		const ASYNCIFY_DATA = 64;
+		let pendingPromise: Promise<any> | null = null;
+		let pendingResult: any = undefined;
+		const initAsyncifyData = () => {
+			try { const u32 = new Uint32Array(this.memory.buffer); u32[16] = 128; u32[17] = 4096; } catch {}
+		};
+		const asyncifyImport = (fn: (...args: any[]) => any) => (...args: any[]) => {
+			if (ASYNCIFY_REWINDING) { _ex?.asyncify_stop_rewind?.(); ASYNCIFY_REWINDING = false; return pendingResult; }
+			const r = fn(...args);
+			if (r && typeof r.then === "function") {
+				ASYNCIFY_UNWINDING = true;
+				pendingPromise = r.then((v: any) => { pendingResult = v; }, (e: any) => { pendingResult = undefined; throw e; });
+				_ex?.asyncify_start_unwind?.(ASYNCIFY_DATA);
+				return 0;
+			}
+			return r;
+		};
+		const susp = (fn: any) => jspi ? new (WebAssembly as any).Suspending(fn) : asyncifyImport(fn);
+		const asyncifyCall = async (name: string, ...args: any[]) => {
+			const fn = (_ex as any)[name];
+			let r = fn(...args);
+			while (ASYNCIFY_UNWINDING) {
+				ASYNCIFY_UNWINDING = false;
+				if (pendingPromise) { await pendingPromise; pendingPromise = null; }
+				ASYNCIFY_REWINDING = true;
+				_ex?.asyncify_start_rewind?.(ASYNCIFY_DATA);
+				r = fn(...args);
+			}
+			return r;
+		};
 		const unkernel: Record<string, unknown> = {
 			wasm_dump_stacktrace(buf: bigint, max: bigint): void {
 				const s = new TextEncoder().encode(new Error().stack ?? "");
@@ -1232,12 +1266,12 @@ export class Kernel {
 			wasm_stack_drop(task: bigint): void {
 				dropStack(k.resumers, task);
 			},
-			// (JSPI) Suspends only for snapshot({ commit }), which holds the kernel at its consistent point.
-			wasm_snapshot_point: new WebAssembly.Suspending((result: number, blocker: bigint, freeMap: bigint, freeBits: bigint) => k.snapshotPoint(result, blocker, freeMap, freeBits)),
+			// (JSPI/asyncify) Suspends only for snapshot({ commit }), which holds the kernel at its consistent point.
+			wasm_snapshot_point: susp((result: number, blocker: bigint, freeMap: bigint, freeBits: bigint) => k.snapshotPoint(result, blocker, freeMap, freeBits)),
 
-			// (JSPI) Park prev, run next. Resolves with the task that later
+			// (JSPI/asyncify) Park prev, run next. Resolves with the task that later
 			// switches back to prev.
-			wasm_switch_to: new WebAssembly.Suspending((prev: bigint, next: bigint, isNew: unknown, prevDead: unknown) => {
+			wasm_switch_to: susp((prev: bigint, next: bigint, isNew: unknown, prevDead: unknown) => {
 				if (k.result) return stackDropped(); // exited or stopped: unwind, never run again
 				k.stats.switches++;
 				const parked = prevDead
@@ -1436,7 +1470,14 @@ export class Kernel {
 					`(have ${memSize / 1048576} MiB, need at least ${Math.ceil((kernelEnd + 32 * 1048576 + initrd.length) / 1048576) + 1} MiB)`);
 		}
 
-		this.retFromFork = WebAssembly.promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as Kernel["retFromFork"];
+		_ex = ex;
+		if (!jspi) initAsyncifyData();
+
+		if (jspi) {
+			this.retFromFork = (WebAssembly as any).promising(ex.ret_from_fork as (...args: unknown[]) => unknown) as Kernel["retFromFork"];
+		} else {
+			this.retFromFork = ((...args: any[]) => asyncifyCall("ret_from_fork", ...args)) as any;
+		}
 		if (restore) this.loadSnapshot(restore);
 		// After a snapshot's memory: a saved kernel may have been sampling.
 		if (this.opts.profile) {
@@ -1444,10 +1485,10 @@ export class Kernel {
 			if (p.attach(this, this.opts.spawnSampler)) this.profiler = p;
 		} else if (restore) profileOff(this);
 		const entry = restore ? "kw_resume" : "_start";
-		const start = WebAssembly.promising(ex[entry] as () => unknown);
+		const start: any = jspi ? (WebAssembly as any).promising(ex[entry] as () => unknown) : ((...args: any[]) => asyncifyCall(entry, ...args));
 		this.bootTime = performance.now();
 		this.onStage("start");
-		start().then(() => this.fatal(`${entry} returned`), (e) => this.onTrap(e));
+		start().then(() => this.fatal(`${entry} returned`), (e: any) => this.onTrap(e));
 		if (restore?.input.length) this.sendInput(restore.input.slice());
 		return this.exited;
 	}
