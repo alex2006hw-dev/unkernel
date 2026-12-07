@@ -1218,11 +1218,12 @@ export class Kernel {
 		const initAsyncifyData = () => {
 			try {
 				const u32 = new Uint32Array(this.memory.buffer);
-				// asyncify data struct at byte 64: {stackStart, stackEnd}
-				const base = 1024 * 256; // byte offset 262144
-				u32[16] = base;           // stack start
-				u32[17] = base + 1024 * 1024; // stack end (1MB)
-				A.data = 64;
+				// Binaryen asyncify default: data struct at byte 16 {stack_ptr, stack_end}
+				const base = 1024 * 1024; // 1MB
+				const end = base + 1024 * 1024; // +1MB
+				u32[4] = base;  // byte 16: stack start
+				u32[5] = end;   // byte 20: stack end
+				A.data = 16;
 			} catch {}
 		};
 		const asyncifyImport = (fn: (...args: any[]) => any) => (...args: any[]) => {
@@ -1481,7 +1482,7 @@ export class Kernel {
 		A.ex = ex;
 		A.jspi = jspi;
 		const initAsyncifyData = (this as any)._asyncifyInit ?? (() => {
-			try { const u32 = new Uint32Array(this.memory.buffer); const base = 1024 * 256; u32[16] = base; u32[17] = base + 1024 * 1024; A.data = 64; } catch {}
+			try { const u32 = new Uint32Array(this.memory.buffer); const base = 1024 * 1024; const end = base + 1024 * 1024; u32[4] = base; u32[5] = end; A.data = 16; } catch {}
 		});
 		const asyncifyCall = (this as any)._asyncifyCall ?? (async (name: string, ...args: any[]) => {
 			const fn = (A.ex as any)[name]; let r = fn(...args);
