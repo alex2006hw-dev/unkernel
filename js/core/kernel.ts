@@ -1213,46 +1213,45 @@ export class Kernel {
 	imports(): WebAssembly.Imports {
 		const k = this;
 		const jspi = typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
-		let _ex: any = undefined;
-		let ASYNCIFY_UNWINDING = false;
-		let ASYNCIFY_REWINDING = false;
-		const ASYNCIFY_DATA = 64;
-		let pendingPromise: Promise<any> | null = null;
-		let pendingResult: any = undefined;
+		const A: any = (this as any)._asyncifyState ?? ((this as any)._asyncifyState = { ex: undefined, unwinding: false, rewinding: false, data: 64, pendingPromise: null, pendingResult: undefined, jspi });
+		A.jspi = jspi;
 		const initAsyncifyData = () => {
 			try {
 				const u32 = new Uint32Array(this.memory.buffer);
 				// asyncify data struct at byte 64: {stackStart, stackEnd}
-				// Use a 1MB stack region at 1MB offset (best-effort; avoids lowest pages).
-				const base = 1024 * 256; // byte offset 262144 (word index 65536)
+				const base = 1024 * 256; // byte offset 262144
 				u32[16] = base;           // stack start
 				u32[17] = base + 1024 * 1024; // stack end (1MB)
+				A.data = 64;
 			} catch {}
 		};
 		const asyncifyImport = (fn: (...args: any[]) => any) => (...args: any[]) => {
-			if (ASYNCIFY_REWINDING) { _ex?.asyncify_stop_rewind?.(); ASYNCIFY_REWINDING = false; return pendingResult; }
+			if (A.rewinding) { A.ex?.asyncify_stop_rewind?.(); A.rewinding = false; return A.pendingResult; }
 			const r = fn(...args);
 			if (r && typeof r.then === "function") {
-				ASYNCIFY_UNWINDING = true;
-				pendingPromise = r.then((v: any) => { pendingResult = v; }, (e: any) => { pendingResult = undefined; throw e; });
-				_ex?.asyncify_start_unwind?.(ASYNCIFY_DATA);
+				A.unwinding = true;
+				A.pendingPromise = r.then((v: any) => { A.pendingResult = v; }, (e: any) => { A.pendingResult = undefined; throw e; });
+				A.ex?.asyncify_start_unwind?.(A.data);
 				return 0;
 			}
 			return r;
 		};
 		const susp = (fn: any) => jspi ? new (WebAssembly as any).Suspending(fn) : asyncifyImport(fn);
 		const asyncifyCall = async (name: string, ...args: any[]) => {
-			const fn = (_ex as any)[name];
+			const fn = (A.ex as any)[name];
 			let r = fn(...args);
-			while (ASYNCIFY_UNWINDING) {
-				ASYNCIFY_UNWINDING = false;
-				if (pendingPromise) { await pendingPromise; pendingPromise = null; }
-				ASYNCIFY_REWINDING = true;
-				_ex?.asyncify_start_rewind?.(ASYNCIFY_DATA);
+			while (A.unwinding) {
+				A.unwinding = false;
+				if (A.pendingPromise) { await A.pendingPromise; A.pendingPromise = null; }
+				A.rewinding = true;
+				A.ex?.asyncify_start_rewind?.(A.data);
 				r = fn(...args);
 			}
 			return r;
 		};
+		(this as any)._asyncifyCall = asyncifyCall;
+		(this as any)._asyncifyInit = initAsyncifyData;
+		(this as any)._hasJspi = jspi;
 		const unkernel: Record<string, unknown> = {
 			wasm_dump_stacktrace(buf: bigint, max: bigint): void {
 				const s = new TextEncoder().encode(new Error().stack ?? "");
@@ -1477,7 +1476,18 @@ export class Kernel {
 					`(have ${memSize / 1048576} MiB, need at least ${Math.ceil((kernelEnd + 32 * 1048576 + initrd.length) / 1048576) + 1} MiB)`);
 		}
 
-		_ex = ex;
+		const jspi = typeof (WebAssembly as any).Suspending === "function" && typeof (WebAssembly as any).promising === "function";
+		const A: any = (this as any)._asyncifyState ?? ((this as any)._asyncifyState = { ex: undefined, unwinding: false, rewinding: false, data: 64, pendingPromise: null, pendingResult: undefined, jspi });
+		A.ex = ex;
+		A.jspi = jspi;
+		const initAsyncifyData = (this as any)._asyncifyInit ?? (() => {
+			try { const u32 = new Uint32Array(this.memory.buffer); const base = 1024 * 256; u32[16] = base; u32[17] = base + 1024 * 1024; A.data = 64; } catch {}
+		});
+		const asyncifyCall = (this as any)._asyncifyCall ?? (async (name: string, ...args: any[]) => {
+			const fn = (A.ex as any)[name]; let r = fn(...args);
+			while (A.unwinding) { A.unwinding = false; if (A.pendingPromise) { await A.pendingPromise; A.pendingPromise = null; } A.rewinding = true; A.ex?.asyncify_start_rewind?.(A.data); r = fn(...args); }
+			return r;
+		});
 		if (!jspi) initAsyncifyData();
 
 		if (jspi) {
